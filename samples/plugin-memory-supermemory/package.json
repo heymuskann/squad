@@ -1,0 +1,22 @@
+{
+  "name": "@squad-samples/plugin-memory-supermemory",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Supermemory memory provider for Squad: opted-in DECISION entries, one namespace per repo, search limited to repos the GitHub token can read",
+  "scripts": {
+    "start": "npx tsx index.ts",
+    "build": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@bradygaster/squad-sdk": "file:../../packages/squad-sdk",
+    "supermemory": "^5.1.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.22.4",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.11"
+  }
+}

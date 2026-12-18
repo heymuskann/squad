@@ -39,6 +39,7 @@ The `hello-squad` sample demonstrates core casting and onboarding mechanics in ~
 | [plugin-knowledge-graphify](./plugin-knowledge-graphify) | Intermediate | Declarative plugin example for the real `safishamsi/graphify` knowledge graph tool | `squad plugin`, `knowledge`, external metadata |
 | [plugin-knowledge-index-server](./plugin-knowledge-index-server) | Intermediate | Declarative plugin example for the real `jagilber-org/index-server` MCP instruction index | `squad plugin`, `knowledge`, `instructions`, MCP metadata |
 | [plugin-memory-mempalace](./plugin-memory-mempalace) | Intermediate | Declarative plugin example for the real `MemPalace/mempalace` memory CLI/MCP system | `squad plugin`, `memory`, external metadata |
+| [plugin-memory-supermemory](./plugin-memory-supermemory) | Intermediate | Memory provider for Supermemory: a team opts DECISION entries in, one namespace per repo, search limited to repos the GitHub token can read | `MemoryProvider`, `registeredProviders`, governance |
 
 ## Recommended learning path
 
