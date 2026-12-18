@@ -128,6 +128,13 @@ export interface CopilotMemoryProviderWriteRequest {
   author?: string;
   metadata?: Record<string, string>;
   classification: MemoryClassification;
+  /**
+   * The local entry's id. {@link LocalMemoryStore} sets it on writes to
+   * registered providers and passes the same id to `delete()` when the entry
+   * is deleted or superseded, so a provider that stores under this id can
+   * find what to remove.
+   */
+  entryId?: string;
 }
 
 export interface CopilotMemoryProviderWriteResult {
@@ -187,6 +194,11 @@ export interface MemoryProvider {
   status(): Promise<MemoryProviderStatus>;
   write(request: CopilotMemoryProviderWriteRequest): Promise<CopilotMemoryProviderWriteResult>;
   search(query: string): Promise<MemoryProviderSearchResult[]>;
+  /**
+   * Called with the entry id (`request.entryId` on write) when a local entry of
+   * a supported class is deleted or superseded. It is called whether or not
+   * this provider stored the entry, so return `false` for an id you don't hold.
+   */
   delete(id: string): Promise<boolean>;
 }
 
@@ -368,10 +380,12 @@ export interface LocalMemoryStoreOptions {
    * Each provider receives writes/searches for its supported memory classes
    * AFTER governance classification. FORBIDDEN and TRANSIENT content never
    * reaches these providers. Results are merged with local search results.
+   * Deleting or superseding a local entry calls `delete(entryId)` on each
+   * provider that supports its class, after the local change.
    */
   registeredProviders?: MemoryProvider[];
   /**
-   * Per-call timeout for registered providers (`write`, `search`, `status`),
+   * Per-call timeout for registered providers (`write`, `search`, `status`, `delete`),
    * in milliseconds. Default 5000. A call that times out is audited as a
    * provider error and skipped; it is not cancelled, so a slow write may
    * still land in the provider later.
@@ -463,7 +477,7 @@ function evictOldest<T extends { createdAt: number }>(entries: Map<string, T>, m
   }
 }
 
-function safeProviderErrorReason(provider: Pick<MemoryProvider, 'name'>, operation: 'write' | 'search' | 'status', error: unknown): string {
+function safeProviderErrorReason(provider: Pick<MemoryProvider, 'name'>, operation: 'write' | 'search' | 'status' | 'delete', error: unknown): string {
   const errorName = error instanceof Error ? error.name : 'UnknownError';
   return `${provider.name} provider ${operation} failed (${errorName}); raw provider error text omitted`;
 }
@@ -927,9 +941,12 @@ export class LocalMemoryStore {
       author: request.author,
       metadata: request.metadata,
       classification,
+      entryId: id,
     };
+    let routed = false;
     for (const provider of this.registeredProviders) {
       if (!provider.supportedClasses.includes(classification.class)) continue;
+      routed = true;
       try {
         const providerResult = await withProviderTimeout(provider.write(providerWriteRequest), this.providerTimeoutMs);
         await this.audit({
@@ -954,6 +971,10 @@ export class LocalMemoryStore {
       }
     }
 
+    // A delete or promote that ran while providers were writing found nothing there to remove yet.
+    if (routed && (await this.readIndex()).find(item => item.id === id)?.status !== 'active') {
+      await this.deleteFromProviders(id, classification.class, title, request.author);
+    }
     return { stored: true, id, classification, path: entry.path };
   }
 
@@ -1166,16 +1187,18 @@ export class LocalMemoryStore {
         reason: `Promoted to ${targetClass}`,
         actor,
       });
+      // The prior entry is superseded, so providers that could hold it remove it.
+      await this.deleteFromProviders(id, entry.class, entry.title, actor);
     }
     return result;
   }
 
   async delete(id: string, actor?: string): Promise<boolean> {
     await this.ensureInitialized();
-    return this.withIndexLock(async () => {
+    const removed = await this.withIndexLock(async (): Promise<MemoryIndexEntry | undefined> => {
       const index = await this.readIndex();
       const entry = index.find(item => item.id === id && item.status !== 'deleted');
-      if (!entry) return false;
+      if (!entry) return undefined;
       const previousStatus = entry.status;
       const deletedAt = new Date().toISOString();
       const tombstonePath = path.join(this.squadDir, 'memory', 'tombstones', `${id}.json`);
@@ -1204,7 +1227,7 @@ export class LocalMemoryStore {
         }
         // For COPILOT_MEMORY: gate on external delete success before local mutations.
         const deleted = await this.copilotProvider.delete(id);
-        if (!deleted) return false;
+        if (!deleted) return undefined;
         // Write tombstone first (local intent record), then update index.
         await this.storage.write(tombstonePath, tombstoneData);
         entry.status = 'deleted';
@@ -1239,8 +1262,47 @@ export class LocalMemoryStore {
         actor,
         provider: entry.class === 'COPILOT_MEMORY' ? 'hostInjectedCopilotAdapter' : 'local',
       });
-      return true;
+      return entry;
     });
+    if (!removed) return false;
+    // Registered providers are asked after the local delete, outside the index lock.
+    await this.deleteFromProviders(id, removed.class, removed.title, actor);
+    return true;
+  }
+
+  /**
+   * Asks each registered provider that supports this class to delete the entry.
+   * A provider that fails or times out is audited and skipped: it never undoes
+   * the local delete or promote that came first.
+   */
+  private async deleteFromProviders(entryId: string, memoryClass: MemoryClass, title: string, actor?: string): Promise<void> {
+    if (!PROVIDER_ROUTABLE_CLASSES.includes(memoryClass)) return;
+    for (const provider of this.registeredProviders) {
+      if (!provider.supportedClasses.includes(memoryClass)) continue;
+      try {
+        const deleted = await withProviderTimeout(provider.delete(entryId), this.providerTimeoutMs);
+        if (!deleted) continue;
+        await this.audit({
+          action: 'delete',
+          id: entryId,
+          class: memoryClass,
+          title,
+          reason: `Deleted from ${provider.name} provider`,
+          actor,
+          provider: provider.id,
+        });
+      } catch (error) {
+        await this.audit({
+          action: 'provider-error',
+          id: entryId,
+          class: memoryClass,
+          title,
+          reason: safeProviderErrorReason(provider, 'delete', error),
+          actor,
+          provider: provider.id,
+        });
+      }
+    }
   }
 
   async providerStatus(): Promise<{

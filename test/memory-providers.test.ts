@@ -880,3 +880,123 @@ describe('LocalMemoryStore registered provider guards', () => {
     expect(hit).toMatchObject({ id: 'odd', provider: 'engine', loadGuidance: 'ON-DEMAND' });
   });
 });
+
+// ── Registered provider deletes: entry ids on write, delete and supersede ──
+
+describe('LocalMemoryStore registered provider deletes', () => {
+  it('passes the local entry id to registered providers on write', async () => {
+    const root = testRoot('delete-entry-id');
+    const requests: CopilotMemoryProviderWriteRequest[] = [];
+    const store = new LocalMemoryStore(new FSStorageProvider(), root, {
+      registeredProviders: [stubProvider('engine', {
+        write: async request => {
+          requests.push(request);
+          return { id: request.entryId ?? 'no-entry-id' };
+        },
+      })],
+    });
+
+    const result = await store.write({ content: 'Keep API errors in RFC 7807 format.', title: 'API errors', author: 'data', requestedClass: 'LOCAL' });
+
+    expect(requests.map(r => r.entryId)).toEqual([result.id]);
+  });
+
+  it('deletes the entry only from providers that support its class', async () => {
+    const root = testRoot('delete-provider');
+    const deleted: string[] = [];
+    const store = new LocalMemoryStore(new FSStorageProvider(), root, {
+      registeredProviders: [
+        stubProvider('engine', { delete: async id => { deleted.push(`engine:${id}`); return true; } }),
+        stubProvider('decisions', { supportedClasses: ['DECISION'], delete: async id => { deleted.push(`decisions:${id}`); return true; } }),
+      ],
+    });
+    const written = await store.write({ content: 'Prefer small pull requests.', title: 'Small PRs', author: 'data', requestedClass: 'LOCAL' });
+
+    expect(await store.delete(written.id!, 'data')).toBe(true);
+
+    expect(deleted).toEqual([`engine:${written.id}`]);
+    expect((await store.auditLog()).find(r => r.action === 'delete' && r.provider === 'engine')).toMatchObject({
+      id: written.id,
+      reason: 'Deleted from engine provider',
+      actor: 'data',
+    });
+  });
+
+  it('keeps the local delete when a provider delete throws or hangs', async () => {
+    const root = testRoot('delete-provider-failure');
+    const store = new LocalMemoryStore(new FSStorageProvider(), root, {
+      registeredProviders: [
+        stubProvider('throws', { delete: async () => { throw new Error('raw provider failure text'); } }),
+        stubProvider('hung', { delete: () => never() }),
+      ],
+      providerTimeoutMs: 50,
+    });
+    const written = await store.write({ content: 'Prefer small pull requests.', title: 'Small PRs', author: 'data', requestedClass: 'LOCAL' });
+
+    expect(await store.delete(written.id!)).toBe(true);
+
+    expect(await store.delete(written.id!)).toBe(false);
+    const audit = JSON.stringify(await store.auditLog());
+    expect(audit).toContain('throws provider delete failed (Error); raw provider error text omitted');
+    expect(audit).toContain('hung provider delete failed (ProviderTimeoutError)');
+    expect(audit).not.toContain('raw provider failure text');
+  });
+
+  it('removes a provider copy that lands after its entry was deleted', async () => {
+    const root = testRoot('delete-provider-in-flight');
+    const held = new Set<string>();
+    let entryId = '';
+    let started = (): void => {};
+    let release = (): void => {};
+    const writing = new Promise<void>(resolve => { started = () => resolve(); });
+    const gate = new Promise<void>(resolve => { release = () => resolve(); });
+    const store = new LocalMemoryStore(new FSStorageProvider(), root, {
+      registeredProviders: [stubProvider('engine', {
+        write: async request => {
+          entryId = request.entryId ?? '';
+          started();
+          await gate;
+          held.add(entryId);
+          return { id: entryId };
+        },
+        delete: async id => held.delete(id),
+      })],
+    });
+
+    const write = store.write({ content: 'Prefer small pull requests.', title: 'Small PRs', author: 'data', requestedClass: 'LOCAL' });
+    await writing;
+    expect(await store.delete(entryId)).toBe(true);
+    release();
+    await write;
+
+    expect(held.size).toBe(0);
+  });
+
+  it('calls no provider for an entry that does not exist', async () => {
+    const root = testRoot('delete-provider-missing');
+    const deleted: string[] = [];
+    const store = new LocalMemoryStore(new FSStorageProvider(), root, {
+      registeredProviders: [stubProvider('engine', { delete: async id => { deleted.push(id); return true; } })],
+    });
+
+    expect(await store.delete('no-such-entry')).toBe(false);
+    expect(deleted).toEqual([]);
+  });
+
+  it('deletes the superseded entry from providers when it is promoted', async () => {
+    const root = testRoot('delete-provider-promote');
+    const deleted: string[] = [];
+    const store = new LocalMemoryStore(new FSStorageProvider(), root, {
+      registeredProviders: [stubProvider('engine', {
+        supportedClasses: ['LOCAL', 'DECISION'],
+        delete: async id => { deleted.push(id); return true; },
+      })],
+    });
+    const local = await store.write({ content: 'Use Postgres for the job queue.', title: 'Job queue', author: 'data', requestedClass: 'LOCAL' });
+
+    const promoted = await store.promote(local.id!, 'DECISION', 'scribe');
+
+    expect(promoted.stored).toBe(true);
+    expect(deleted).toEqual([local.id]);
+  });
+});
