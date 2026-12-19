@@ -15,7 +15,7 @@ The provider itself is TypeScript code in the Squad repository, under `samples/p
 | Entry | Where it goes |
 | --- | --- |
 | LOCAL | Stays in `.squad/`. Never sent. |
-| DECISION written with `metadata: { supermemory: "index" }` | `.squad/`, plus the current repo's Supermemory namespace |
+| DECISION written with `metadata: { supermemory: "index" }` | `.squad/`, plus the current repo's Supermemory namespace, indexed for search |
 | DECISION without that flag | Stays in `.squad/`. Squad's audit log records it as `NotOptedIn`. |
 | POLICY, COPILOT_MEMORY, TRANSIENT, FORBIDDEN | Never sent |
 
@@ -29,7 +29,8 @@ Squad scans an entry's content for secrets before any provider sees it. It doesn
 
 ## Removing a decision
 
-- `delete(id)` deletes the document. Its derived memories drop out of search but stay as forgotten history, readable with the API key, until the repo's namespace is deleted.
+- `delete(id)` deletes the document and leaves nothing behind. Decisions are stored with `taskType: "superrag"`, so Supermemory indexes them for search and derives no memories from them.
+- With `taskType: "memory"`, Supermemory also derives memories. A delete leaves those as forgotten history, readable with the API key, until the repo's namespace is deleted.
 - Squad's `delete()` and `promote()` don't call providers yet, so removing a decision from Supermemory is a separate call for now.
 
 ## Access boundary

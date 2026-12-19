@@ -22,7 +22,7 @@ This sample is a Squad memory provider backed by [Supermemory](https://supermemo
 - How a team chooses, per entry, which DECISION entries leave the machine
 - How to limit search to the repos a GitHub token can read, and fail closed when GitHub doesn't answer
 - How to keep every provider call inside Squad's 5-second provider timeout
-- How to remove a decision from Supermemory with `delete(id)`
+- How to remove a decision from Supermemory with `delete(id)`, leaving nothing behind
 
 ## How it works
 
@@ -36,6 +36,7 @@ const provider = new SupermemoryMemoryProvider({
   repo: 'octo-org/payments-api',
   searchRepos: ['octo-org/web-app', 'octo-org/platform'],
   // apiKey defaults to SUPERMEMORY_API_KEY, githubToken to GITHUB_TOKEN
+  // taskType defaults to 'superrag', so delete(id) leaves nothing behind
 });
 const store = new LocalMemoryStore(new FSStorageProvider(), process.cwd(), {
   registeredProviders: [provider],
@@ -76,11 +77,11 @@ Squad's local search matches the exact query text. Supermemory matches by meanin
 
 ### Who can read what
 
-The GitHub access check runs in this provider, on the machine that holds the Supermemory API key. Supermemory doesn't see GitHub permissions, so whoever holds the API key can read every namespace, whatever their GitHub access, including the forgotten memories of deleted decisions. That's fine for the synthetic demo, and for one team that already shares every repo involved. Before you store real team data, keep the API key in a service that checks each caller's GitHub token and makes the Supermemory calls itself, so people hold only their own GitHub token.
+The GitHub access check runs in this provider, on the machine that holds the Supermemory API key. Supermemory doesn't see GitHub permissions, so whoever holds the API key can read every namespace, whatever their GitHub access. That's fine for the synthetic demo, and for one team that already shares every repo involved. Before you store real team data, keep the API key in a service that checks each caller's GitHub token and makes the Supermemory calls itself, so people hold only their own GitHub token.
 
 ### Removing a decision
 
-`provider.delete(id)` deletes the document from the current repo's namespace. Supermemory marks the memories it derived from that document as forgotten: they drop out of search right away, but stay as history that anyone with the API key can still read, by id or by asking a list or a search to include forgotten memories. Deleting the repo's namespace (`provider.namespace`) erases them, along with every other decision stored for that repo. `delete(id)` returns `false` for an id the namespace doesn't hold, and throws when Supermemory reports a failure. The id is in Squad's audit log, on the `write` record whose `provider` is `supermemory`.
+`provider.delete(id)` deletes the document from the current repo's namespace. The provider stores decisions with `taskType: 'superrag'`, which indexes a document for search without deriving memories from it, so the delete leaves nothing behind: the document is gone, search no longer finds it, and no memory of it remains, forgotten or otherwise. `delete(id)` returns `false` for an id the namespace doesn't hold, and throws when Supermemory reports a failure. The id is in Squad's audit log, on the `write` record whose `provider` is `supermemory`.
 
 Squad's `store.delete()` and `promote()` don't call registered providers yet, and a write request doesn't carry Squad's entry id. Until they do:
 
@@ -89,11 +90,15 @@ Squad's `store.delete()` and `promote()` don't call registered providers yet, an
 
 When a write request does carry Squad's entry id as `entryId`, the provider uses it as the document id, so both of those go away with a small SDK change.
 
+### Memory mode
+
+Pass `taskType: 'memory'` to have Supermemory also derive memories from each decision: short, rewritten facts that search matches too, and that Supermemory updates and versions as decisions change. The tradeoff shows up when you delete. `delete(id)` still deletes the document, but Supermemory marks the memories it derived from it as forgotten: they drop out of search right away and stay as history that anyone with the API key can still read, by id or by asking a list or a search to include forgotten memories. Only deleting the repo's namespace (`provider.namespace`) erases them, along with every other decision stored for that repo. In memory mode, `dreaming: 'instant'` forms memories sooner and bills one extra operation per document.
+
 ### Time budget
 
 Every call finishes or fails within `timeoutMs` (default 4500 ms), under Squad's default `providerTimeoutMs` of 5000 ms. The GitHub check gets a third of the budget, at most 1.5 seconds, and the Supermemory client makes no retries. The budget covers reading each answer too, and a Supermemory call it cuts off fails as `TimeBudgetSpent`, the name Squad's audit log shows. If you lower `providerTimeoutMs`, lower `timeoutMs` below it too: Squad doesn't cancel a call it stops waiting for.
 
-New decisions take a little while to become searchable while Supermemory processes them. `dreaming: 'instant'` speeds up memory formation and bills one extra operation per document.
+New decisions take a little while to become searchable while Supermemory processes them.
 
 ### Limits today
 
@@ -129,6 +134,7 @@ Supermemory memory provider for Squad (offline stand-ins)
 ── 4. Remove a decision ─────────────────────────────────
   provider.delete(squad-cc353c7f-5219-4bdb-85bd-da15aab3d332) -> true
   searching again no longer finds "Postgres for the job queue" in Supermemory
+  memories left in payments-api's namespace, forgotten ones included: 0
   Squad's store.delete() and promote() do not call providers yet, so this call is yours to make for now
 ```
 

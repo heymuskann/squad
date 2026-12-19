@@ -4,7 +4,8 @@
  * - Stores DECISION entries only, and only the ones a team opts in. LOCAL stays local.
  * - Uses one Supermemory namespace per GitHub repo. New decisions go to the current repo's namespace.
  * - Searches the current repo, plus each listed repo the caller's GitHub token can read right now.
- * - delete(id) deletes the document. Its derived memories drop out of search but stay as forgotten history until the namespace is deleted.
+ * - Stores decisions for search only (taskType 'superrag'), with no memories derived, so delete(id) leaves nothing behind.
+ *   taskType 'memory' also derives memories; a delete leaves those as forgotten history until the namespace is deleted.
  *
  * Register it through LocalMemoryStore's `registeredProviders` option. See README.md.
  */
@@ -43,7 +44,13 @@ export interface SupermemoryMemoryProviderOptions {
   limit?: number;
   /** Lowest similarity a result needs, from 0 to 1. Default 0.3. */
   threshold?: number;
-  /** How Supermemory forms memories from a new decision. Default `dynamic`. `instant` shows up sooner and bills one extra operation. */
+  /**
+   * How Supermemory processes a new decision. Default `superrag`: indexed for search, with no memories
+   * derived, so `delete(id)` leaves nothing behind. `memory` also derives memories from each decision,
+   * and a delete leaves those as forgotten history, readable with the API key, until the repo's namespace is deleted.
+   */
+  taskType?: 'superrag' | 'memory';
+  /** Memory mode only: how Supermemory forms memories. Default `dynamic`. `instant` shows up sooner and bills one extra operation. */
   dreaming?: 'dynamic' | 'instant';
   /** Every call finishes or fails within this many milliseconds. Default 4500, under Squad's 5000 ms provider timeout. */
   timeoutMs?: number;
@@ -134,6 +141,7 @@ export class SupermemoryMemoryProvider implements MemoryProvider {
   private readonly shouldIndex: (request: CopilotMemoryProviderWriteRequest) => boolean;
   private readonly limit: number;
   private readonly threshold: number;
+  private readonly taskType: 'superrag' | 'memory';
   private readonly dreaming: 'dynamic' | 'instant';
   private readonly timeoutMs: number;
   private readonly accessCacheTtlMs: number;
@@ -151,6 +159,8 @@ export class SupermemoryMemoryProvider implements MemoryProvider {
     this.threshold = boundedNumber('threshold', options.threshold ?? 0.3, 0, 1);
     this.timeoutMs = boundedNumber('timeoutMs', options.timeoutMs ?? 4500, 1, 60_000);
     this.accessCacheTtlMs = boundedNumber('accessCacheTtlMs', options.accessCacheTtlMs ?? 300_000, 0, 3_600_000);
+    // Anything but an explicit 'memory' stays in superrag mode, so a typo never brings back forgotten memories.
+    this.taskType = options.taskType === 'memory' ? 'memory' : 'superrag';
     this.dreaming = options.dreaming ?? 'dynamic';
     this.shouldIndex = options.shouldIndex
       ?? (request => request.metadata?.[INDEX_FLAG.key] === INDEX_FLAG.value);
@@ -200,13 +210,15 @@ export class SupermemoryMemoryProvider implements MemoryProvider {
     if (request.author) metadata['author'] = request.author.slice(0, 100);
     const content = request.content.startsWith(title) ? request.content : `${title}\n\n${request.content}`;
 
-    await this.send(deadline(this.timeoutMs), options => client.add(this.namespace, {
-      id,
-      content,
-      metadata,
-      supportingContext: `An engineering decision a Squad agent team recorded for the GitHub repository ${this.repo}.`,
-      dreaming: this.dreaming,
-    }, options));
+    // supportingContext and dreaming guide memory formation, so only memory mode sends them.
+    const processing = this.taskType === 'memory'
+      ? {
+        taskType: 'memory' as const,
+        supportingContext: `An engineering decision a Squad agent team recorded for the GitHub repository ${this.repo}.`,
+        dreaming: this.dreaming,
+      }
+      : { taskType: 'superrag' as const };
+    await this.send(deadline(this.timeoutMs), options => client.add(this.namespace, { id, content, metadata, ...processing }, options));
     return { id, path: pathFor(this.repo, id) };
   }
 

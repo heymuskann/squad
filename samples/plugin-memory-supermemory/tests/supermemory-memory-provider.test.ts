@@ -5,6 +5,7 @@
  * They prove:
  * - LOCAL entries and decisions without the flag never leave the machine
  * - an opted-in decision lands in its repo's namespace
+ * - decisions are stored for search only unless memory mode is chosen
  * - search covers only repos the GitHub token can read, and fails closed
  * - delete removes the document; unknown ids report false
  * - every call gives up inside its time budget, and Squad keeps the local write
@@ -130,6 +131,23 @@ describe('SupermemoryMemoryProvider with LocalMemoryStore', () => {
     });
     const replicated = (await store.auditLog()).find(r => r.action === 'write' && r.provider === 'supermemory');
     expect(replicated).toMatchObject({ id: document?.id, path: `supermemory:${PAYMENTS}:${document?.id}` });
+  });
+
+  it('stores decisions for search only, and asks for memories only in memory mode', async () => {
+    const searchOnly = setup();
+    await searchOnly.provider.write(decision());
+    const [request] = searchOnly.supermemory.addRequests;
+    expect(request).toMatchObject({ taskType: 'superrag' });
+    expect(request).not.toHaveProperty('dreaming');
+    expect(request).not.toHaveProperty('supportingContext');
+
+    const memoryMode = setup({ taskType: 'memory', dreaming: 'instant' });
+    await memoryMode.provider.write(decision());
+    expect(memoryMode.supermemory.addRequests).toEqual([expect.objectContaining({
+      taskType: 'memory',
+      dreaming: 'instant',
+      supportingContext: expect.stringContaining(PAYMENTS),
+    })]);
   });
 
   it('searches the repos the token can read and never queries the others', async () => {

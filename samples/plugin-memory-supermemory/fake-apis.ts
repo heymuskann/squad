@@ -19,6 +19,8 @@ export class FakeSupermemory {
   readonly documents: StoredDocument[] = [];
   /** Every call, as `METHOD /path` with the namespace decoded. */
   readonly calls: string[] = [];
+  /** The body of every add request, as sent. */
+  readonly addRequests: Array<Record<string, unknown>> = [];
   /** While true, every call waits until the client gives up. */
   hang = false;
   /** While true, every call sends its headers, then never finishes the body. */
@@ -51,6 +53,7 @@ export class FakeSupermemory {
         : json(404, { error: 'Namespace not found' });
     }
     if (method === 'POST' && resource === 'document' && id === undefined) {
+      this.addRequests.push(request);
       const documentId = typeof request['id'] === 'string' ? request['id'] : `doc_${this.documents.length + 1}`;
       const existing = this.documents.findIndex(d => d.namespace === namespace && d.id === documentId);
       const document: StoredDocument = {
@@ -83,6 +86,11 @@ export class FakeSupermemory {
         count++;
       }
       return json(200, { count, errors });
+    }
+    if (method === 'POST' && resource === 'list' && id === 'memories') {
+      // The stand-in derives no memories, like a document stored with taskType 'superrag'.
+      const pagination = { currentPage: 1, totalItems: 0, totalPages: 0, hasMore: false, nextCursor: null };
+      return json(200, { documents: [], chunks: [], memories: [], pagination });
     }
     if (method === 'POST' && resource === 'search') {
       if (this.searchStatus) return json(this.searchStatus, { error: 'Stand-in error' });

@@ -48,7 +48,6 @@ async function openSquad(repo: string, searchRepos: string[] = []) {
     apiKey,
     githubToken: github.token,
     namespacePrefix: prefix,
-    dreaming: live ? 'instant' : 'dynamic',
     fetch: routedFetch,
   });
   const store = new LocalMemoryStore(new FSStorageProvider(), root, { registeredProviders: [provider] });
@@ -154,6 +153,9 @@ async function main(): Promise<void> {
   const after = await payments.store.search('which queue should background jobs use');
   const stillFound = after.some(r => r.provider === 'supermemory' && r.path.endsWith(`:${queueId}`));
   console.log(`  searching again ${stillFound ? 'still finds' : 'no longer finds'} "${queueTitle}" in Supermemory`);
+  const { memories } = await new Supermemory({ apiKey, fetch: routedFetch, maxRetries: 0 })
+    .list(payments.provider.namespace, 'memories', { include: { forgotten: true } });
+  console.log(`  memories left in payments-api's namespace, forgotten ones included: ${memories.length}`);
   console.log('  Squad\'s store.delete() and promote() do not call providers yet, so this call is yours to make for now');
 
 }
