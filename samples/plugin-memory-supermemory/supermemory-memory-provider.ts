@@ -4,7 +4,7 @@
  * - Stores DECISION entries only, and only the ones a team opts in. LOCAL stays local.
  * - Uses one Supermemory namespace per GitHub repo. New decisions go to the current repo's namespace.
  * - Searches the current repo, plus each listed repo the caller's GitHub token can read right now.
- * - delete(id) deletes the document, which also removes the memories Supermemory derived from it.
+ * - delete(id) deletes the document. Its derived memories drop out of search but stay as forgotten history until the namespace is deleted.
  *
  * Register it through LocalMemoryStore's `registeredProviders` option. See README.md.
  */
@@ -223,7 +223,7 @@ export class SupermemoryMemoryProvider implements MemoryProvider {
         threshold: this.threshold,
         filter: { field: 'squadClass', operator: 'eq', value: 'DECISION' },
       }, options)).catch((error: unknown): { results: SearchResponseResultsItem[] } => {
-        // A namespace exists once its first document does, so a repo with no decisions yet may answer 404.
+        // Supermemory answers an empty list for a namespace with no documents yet. Read a 404 the same way.
         if (hasStatus(error, 404)) return { results: [] };
         throw error;
       });

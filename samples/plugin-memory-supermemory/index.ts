@@ -152,7 +152,8 @@ async function main(): Promise<void> {
   const removed = await payments.provider.delete(queueId);
   console.log(`  provider.delete(${queueId}) -> ${removed}`);
   const after = await payments.store.search('which queue should background jobs use');
-  console.log(`  searching again returns ${after.filter(r => r.provider === 'supermemory').length} Supermemory results`);
+  const stillFound = after.some(r => r.provider === 'supermemory' && r.path.endsWith(`:${queueId}`));
+  console.log(`  searching again ${stillFound ? 'still finds' : 'no longer finds'} "${queueTitle}" in Supermemory`);
   console.log('  Squad\'s store.delete() and promote() do not call providers yet, so this call is yours to make for now');
 
 }

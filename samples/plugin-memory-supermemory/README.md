@@ -14,7 +14,7 @@ This sample is a Squad memory provider backed by [Supermemory](https://supermemo
 1. Install dependencies: `npm install`
 2. Run the demo: `npm start`. It runs offline against in-process stand-ins for the Supermemory and GitHub APIs, so it needs no keys and sends nothing over the network.
 3. Run the tests: `npm test`
-4. Optional: with `SUPERMEMORY_API_KEY` set in your shell, run `npm start -- --live`. The demo then uses the real Supermemory API with synthetic data, in three namespaces it creates and deletes again. GitHub stays a stand-in, because the repos are made up.
+4. Optional: with `SUPERMEMORY_API_KEY` set in your shell, run `npm start -- --live`. The demo then uses the real Supermemory API with synthetic data, in three namespaces it creates and deletes again. GitHub stays a stand-in, because the repos are made up. Live searches also return weaker matches than the stand-ins do; see [Search and repo access](#search-and-repo-access).
 
 ## What you'll learn
 
@@ -72,15 +72,15 @@ A search covers the current repo, plus each repo in `searchRepos` that the GitHu
 
 The repos are searched in parallel. A decision from another repo comes back with `ON-DEMAND` load guidance; one from the current repo keeps its own.
 
-Squad's local search matches the exact query text. Supermemory matches by meaning, so "which queue should background jobs use" finds the decision titled "Postgres for the job queue".
+Squad's local search matches the exact query text. Supermemory matches by meaning, so "which queue should background jobs use" finds the decision titled "Postgres for the job queue". It also returns weaker matches above the default `threshold` of 0.3, so a query with no good match still gets the closest decisions. Raise `threshold` to drop them.
 
 ### Who can read what
 
-The GitHub access check runs in this provider, on the machine that holds the Supermemory API key. Supermemory doesn't see GitHub permissions, so whoever holds the API key can read every namespace, whatever their GitHub access. That's fine for the synthetic demo, and for one team that already shares every repo involved. Before you store real team data, keep the API key in a service that checks each caller's GitHub token and makes the Supermemory calls itself, so people hold only their own GitHub token.
+The GitHub access check runs in this provider, on the machine that holds the Supermemory API key. Supermemory doesn't see GitHub permissions, so whoever holds the API key can read every namespace, whatever their GitHub access, including the forgotten memories of deleted decisions. That's fine for the synthetic demo, and for one team that already shares every repo involved. Before you store real team data, keep the API key in a service that checks each caller's GitHub token and makes the Supermemory calls itself, so people hold only their own GitHub token.
 
 ### Removing a decision
 
-`provider.delete(id)` deletes the document from the current repo's namespace, which also removes the memories Supermemory derived from it. It returns `false` for an id the namespace doesn't hold, and throws when Supermemory reports a failure. The id is in Squad's audit log, on the `write` record whose `provider` is `supermemory`.
+`provider.delete(id)` deletes the document from the current repo's namespace. Supermemory marks the memories it derived from that document as forgotten: they drop out of search right away, but stay as history that anyone with the API key can still read, by id or by asking a list or a search to include forgotten memories. Deleting the repo's namespace (`provider.namespace`) erases them, along with every other decision stored for that repo. `delete(id)` returns `false` for an id the namespace doesn't hold, and throws when Supermemory reports a failure. The id is in Squad's audit log, on the `write` record whose `provider` is `supermemory`.
 
 Squad's `store.delete()` and `promote()` don't call registered providers yet, and a write request doesn't carry Squad's entry id. Until they do:
 
@@ -128,7 +128,7 @@ Supermemory memory provider for Squad (offline stand-ins)
 
 ── 4. Remove a decision ─────────────────────────────────
   provider.delete(squad-cc353c7f-5219-4bdb-85bd-da15aab3d332) -> true
-  searching again returns 0 Supermemory results
+  searching again no longer finds "Postgres for the job queue" in Supermemory
   Squad's store.delete() and promote() do not call providers yet, so this call is yours to make for now
 ```
 

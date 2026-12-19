@@ -29,7 +29,7 @@ Squad scans an entry's content for secrets before any provider sees it. It doesn
 
 ## Removing a decision
 
-- `delete(id)` deletes the document, along with the memories Supermemory derived from it.
+- `delete(id)` deletes the document. Its derived memories drop out of search but stay as forgotten history, readable with the API key, until the repo's namespace is deleted.
 - Squad's `delete()` and `promote()` don't call providers yet, so removing a decision from Supermemory is a separate call for now.
 
 ## Access boundary
