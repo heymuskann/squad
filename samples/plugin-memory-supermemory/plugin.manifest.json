@@ -1,0 +1,51 @@
+{
+  "id": "supermemory-memory",
+  "name": "Supermemory Memory",
+  "version": "1.0.0",
+  "description": "Example Squad memory provider that sends the DECISION entries a team opts in to Supermemory, one namespace per repo, and searches only repos the caller's GitHub token can read.",
+  "authors": [
+    "Supermemory"
+  ],
+  "license": "MIT",
+  "squad": ">=2.0.0",
+  "components": {
+    "memory": {
+      "provider": "supermemory",
+      "mode": "semantic",
+      "external": true
+    }
+  },
+  "repository": {
+    "type": "github",
+    "url": "https://github.com/supermemoryai/supermemory"
+  },
+  "upstream": {
+    "package": "supermemory",
+    "registry": "npm",
+    "installCommand": "npm install supermemory",
+    "docs": "https://supermemory.ai/docs"
+  },
+  "providers": [
+    {
+      "id": "supermemory",
+      "type": "memory",
+      "mode": "read-write",
+      "protocol": "static-artifact",
+      "description": "Memory provider contract for opted-in DECISION entries, stored in Supermemory with one namespace per repo.",
+      "artifact": "memory/providers/supermemory-provider.md",
+      "capabilities": [
+        "decision-memory",
+        "semantic-search",
+        "cross-repo-search",
+        "provider-delete"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "source": "memory/supermemory-provider.md",
+      "target": "memory/providers/supermemory-provider.md",
+      "type": "doc"
+    }
+  ]
+}
